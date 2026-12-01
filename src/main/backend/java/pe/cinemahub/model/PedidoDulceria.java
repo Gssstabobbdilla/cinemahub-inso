@@ -9,5 +9,6 @@ public class PedidoDulceria {
     @Column(nullable=false) public String estado="CARRITO";
     public LocalDateTime fechaCreacion=LocalDateTime.now();
     public LocalDateTime fechaEntrega;
+    @Column(length=500) public String observacion;
     @Version public Long version;
 }

@@ -13,4 +13,5 @@ public class Entrada {
     @Column(nullable=false,precision=10,scale=2) public BigDecimal precio;
     @Column(nullable=false) public String estado="EMITIDA";
     public LocalDateTime fechaEmision=LocalDateTime.now();
+    public LocalDateTime fechaIngreso;
 }
