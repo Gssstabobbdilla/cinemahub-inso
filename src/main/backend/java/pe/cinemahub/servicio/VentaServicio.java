@@ -2,6 +2,8 @@ package pe.cinemahub.servicio;
 import pe.cinemahub.dto.*;
 import pe.cinemahub.model.*;
 import pe.cinemahub.repositorio.*;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,9 +16,10 @@ public class VentaServicio {
     private final ComprobanteRepositorio comprobantes;private final PagoRepositorio pagos;private final EntradaRepositorio entradas;
     private final ProductoRepositorio productos;private final DetalleComprobanteRepositorio detalles;private final PedidoDulceriaRepositorio pedidos;private final DetallePedidoDulceriaRepositorio detallesPedido;private final TarifaRepositorio tarifas;
     public VentaServicio(ClienteRepositorio c,FuncionRepositorio f,FuncionAsientoRepositorio b,ComprobanteRepositorio co,PagoRepositorio p,EntradaRepositorio e,ProductoRepositorio pr,DetalleComprobanteRepositorio d,PedidoDulceriaRepositorio pe,DetallePedidoDulceriaRepositorio dp,TarifaRepositorio t){clientes=c;funciones=f;butacas=b;comprobantes=co;pagos=p;entradas=e;productos=pr;detalles=d;pedidos=pe;detallesPedido=dp;tarifas=t;}
-    @Transactional public CompraEntradasRespuesta comprarEntradas(CompraEntradasSolicitud r,String correoSesion){
+    @Transactional public CompraEntradasRespuesta comprarEntradas(CompraEntradasSolicitud r,Authentication auth){
         Cliente cliente=clientes.findById(r.idCliente()).orElseThrow(()->new IllegalArgumentException("Cliente no encontrado"));
-        validarPropietario(cliente,correoSesion);
+        boolean esPersonal=tieneRol(auth,"ROLE_TAQUILLERO","ROLE_ADMINISTRADOR");
+        validarPropietarioOPersonal(cliente,auth,esPersonal);
         Funcion funcion=funciones.findById(r.idFuncion()).orElseThrow(()->new IllegalArgumentException("Función no encontrada"));
         if(!"PROGRAMADA".equals(funcion.estado)||funcion.inicio.isBefore(LocalDateTime.now()))throw new IllegalArgumentException("La función no está disponible");
         if(r.tokenReserva()==null||r.tokenReserva().isBlank())throw new IllegalArgumentException("Debe reservar las butacas antes de comprar");
@@ -31,27 +34,40 @@ public class VentaServicio {
             Tarifa tarifa=tarifas.findByFuncionIdFuncionAndCategoriaAndActivaTrue(funcion.idFuncion,entrada.categoriaTarifa()).orElseThrow(()->new IllegalArgumentException("La tarifa "+entrada.categoriaTarifa()+" no está configurada para esta función"));
             seleccionados.add(fa);tarifasSeleccionadas.add(tarifa);total=total.add(tarifa.precio);
         }
-        Comprobante c=nuevoComprobante(cliente,"BOLETA","WEB",total);Pago pago=nuevoPago(c,r.metodoPago(),total);
+        String canal=esPersonal?"TAQUILLA":"WEB";
+        Comprobante c=nuevoComprobante(cliente,r.tipoComprobante(),r.ruc(),r.razonSocial(),canal,total);
+        Pago pago=nuevoPago(c,r.metodoPago(),total);
         List<Entrada> emitidas=new ArrayList<>();
         for(int i=0;i<seleccionados.size();i++){FuncionAsiento fa=seleccionados.get(i);Tarifa tarifa=tarifasSeleccionadas.get(i);fa.estado="VENDIDO";fa.venceReserva=null;fa.tokenReserva=null;butacas.save(fa);Entrada e=new Entrada();e.comprobante=c;e.funcion=funcion;e.asiento=fa.asiento;e.tarifa=tarifa.categoria;e.precio=tarifa.precio;e.codigoQr=UUID.randomUUID().toString();emitidas.add(entradas.save(e));}
         var pagoRespuesta=new PagoVentaRespuesta(pago.idPago,pago.metodo,pago.estado,pago.monto,pago.fechaPago,pago.referenciaExterna);var entradasRespuesta=emitidas.stream().map(e->new EntradaEmitidaRespuesta(e.idEntrada,e.codigoQr,e.asiento.idAsiento,e.asiento.fila,e.asiento.numero,e.tarifa,e.precio)).toList();
-        return new CompraEntradasRespuesta(c.idComprobante,c.tipo,c.serie,c.numero,c.subtotal,c.descuento,c.montoTotal,pagoRespuesta,entradasRespuesta);
+        return new CompraEntradasRespuesta(c.idComprobante,c.tipo,c.serie,c.numero,c.subtotal,c.descuento,c.montoTotal,pagoRespuesta,entradasRespuesta,c.ruc,c.razonSocial);
     }
-    @Transactional public PedidoDulceriaRespuesta crearCarrito(CrearPedidoDulceriaSolicitud r,String correoSesion){
-        Cliente cliente=clientes.findById(r.idCliente()).orElseThrow(()->new IllegalArgumentException("Cliente no encontrado"));validarPropietario(cliente,correoSesion);
+    @Transactional public PedidoDulceriaRespuesta crearCarrito(CrearPedidoDulceriaSolicitud r,Authentication auth){
+        Cliente cliente=clientes.findById(r.idCliente()).orElseThrow(()->new IllegalArgumentException("Cliente no encontrado"));
+        validarPropietarioOPersonal(cliente,auth,tieneRol(auth,"ROLE_TAQUILLERO","ROLE_DULCERO","ROLE_ADMINISTRADOR"));
         PedidoDulceria pedido=new PedidoDulceria();pedido.cliente=cliente;pedido.estado="CARRITO";pedido=pedidos.save(pedido);guardarItems(pedido,r.items());return respuestaCarrito(pedido);
     }
-    @Transactional(readOnly=true) public PedidoDulceriaRespuesta consultarCarrito(Long idPedido,String correoSesion){var pedido=obtenerPedido(idPedido);validarPropietario(pedido.cliente,correoSesion);return respuestaCarrito(pedido);}
-    @Transactional public PedidoDulceriaRespuesta actualizarCarrito(Long idPedido,ActualizarCarritoDulceriaSolicitud r,String correoSesion){
-        var pedido=obtenerPedido(idPedido);validarPropietario(pedido.cliente,correoSesion);exigirCarrito(pedido);detallesPedido.deleteByPedidoIdPedido(idPedido);guardarItems(pedido,r.items());return respuestaCarrito(pedido);
+    @Transactional(readOnly=true) public PedidoDulceriaRespuesta consultarCarrito(Long idPedido,Authentication auth){var pedido=obtenerPedido(idPedido);validarPropietarioOPersonal(pedido.cliente,auth,tieneRol(auth,"ROLE_TAQUILLERO","ROLE_DULCERO","ROLE_ADMINISTRADOR"));return respuestaCarrito(pedido);}
+    @Transactional public PedidoDulceriaRespuesta actualizarCarrito(Long idPedido,ActualizarCarritoDulceriaSolicitud r,Authentication auth){
+        var pedido=obtenerPedido(idPedido);validarPropietarioOPersonal(pedido.cliente,auth,tieneRol(auth,"ROLE_TAQUILLERO","ROLE_DULCERO","ROLE_ADMINISTRADOR"));exigirCarrito(pedido);detallesPedido.deleteByPedidoIdPedido(idPedido);guardarItems(pedido,r.items());return respuestaCarrito(pedido);
     }
-    @Transactional public PedidoDulceriaRespuesta cancelarCarrito(Long idPedido,String correoSesion){var pedido=obtenerPedido(idPedido);validarPropietario(pedido.cliente,correoSesion);exigirCarrito(pedido);pedido.estado="CANCELADO";pedidos.save(pedido);return respuestaCarrito(pedido);}
-    @Transactional public Map<String,Object> confirmarCarrito(Long idPedido,ConfirmarPedidoDulceriaSolicitud r,String correoSesion){
-        var pedido=obtenerPedido(idPedido);validarPropietario(pedido.cliente,correoSesion);exigirCarrito(pedido);var lineas=detallesPedido.findByPedidoIdPedido(idPedido);if(lineas.isEmpty())throw new IllegalArgumentException("El carrito no tiene productos");
+    @Transactional public PedidoDulceriaRespuesta cancelarCarrito(Long idPedido,Authentication auth){var pedido=obtenerPedido(idPedido);validarPropietarioOPersonal(pedido.cliente,auth,tieneRol(auth,"ROLE_TAQUILLERO","ROLE_DULCERO","ROLE_ADMINISTRADOR"));exigirCarrito(pedido);pedido.estado="CANCELADO";pedidos.save(pedido);return respuestaCarrito(pedido);}
+    @Transactional public Map<String,Object> confirmarCarrito(Long idPedido,ConfirmarPedidoDulceriaSolicitud r,Authentication auth){
+        var pedido=obtenerPedido(idPedido);
+        boolean esPersonal=tieneRol(auth,"ROLE_TAQUILLERO","ROLE_DULCERO","ROLE_ADMINISTRADOR");
+        validarPropietarioOPersonal(pedido.cliente,auth,esPersonal);exigirCarrito(pedido);var lineas=detallesPedido.findByPedidoIdPedido(idPedido);if(lineas.isEmpty())throw new IllegalArgumentException("El carrito no tiene productos");
         for(var linea:lineas){var p=linea.producto;if(!"ACTIVO".equals(p.estado))throw new IllegalArgumentException("El producto "+p.nombre+" ya no está disponible");if(p.stock<linea.cantidad)throw new StockInsuficienteException(p.idProducto,p.nombre,linea.cantidad,p.stock);}
-        BigDecimal total=lineas.stream().map(l->l.subtotal).reduce(BigDecimal.ZERO,BigDecimal::add);Comprobante c=nuevoComprobante(pedido.cliente,"BOLETA","WEB",total);Pago pago=nuevoPago(c,r.metodoPago(),total);
+        BigDecimal total=lineas.stream().map(l->l.subtotal).reduce(BigDecimal.ZERO,BigDecimal::add);
+        String canal=esPersonal?"TAQUILLA":"WEB";
+        Comprobante c=nuevoComprobante(pedido.cliente,r.tipoComprobante(),r.ruc(),r.razonSocial(),canal,total);
+        Pago pago=nuevoPago(c,r.metodoPago(),total);
         for(var linea:lineas){var p=linea.producto;p.stock-=linea.cantidad;productos.save(p);DetalleComprobante detalle=new DetalleComprobante();detalle.comprobante=c;detalle.producto=p;detalle.cantidad=linea.cantidad;detalle.precioUnitario=linea.precioUnitario;detalle.subtotal=linea.subtotal;detalles.save(detalle);}
-        pedido.comprobante=c;pedido.estado="PENDIENTE";pedidos.save(pedido);return Map.of("pedido",respuestaCarrito(pedido),"pago",Map.of("estado",pago.estado,"metodo",pago.metodo,"referencia",pago.referenciaExterna));
+        pedido.comprobante=c;pedido.estado="PENDIENTE";pedidos.save(pedido);
+        var comprobanteResp=new LinkedHashMap<String,Object>();
+        comprobanteResp.put("idComprobante",c.idComprobante);comprobanteResp.put("tipo",c.tipo);comprobanteResp.put("serie",c.serie);comprobanteResp.put("numero",c.numero);comprobanteResp.put("canal",c.canal);
+        if(c.ruc!=null)comprobanteResp.put("ruc",c.ruc);
+        if(c.razonSocial!=null)comprobanteResp.put("razonSocial",c.razonSocial);
+        return Map.of("pedido",respuestaCarrito(pedido),"comprobante",comprobanteResp,"pago",Map.of("estado",pago.estado,"metodo",pago.metodo,"referencia",pago.referenciaExterna));
     }
     private void guardarItems(PedidoDulceria pedido,List<ItemPedidoSolicitud> items){
         Map<Long,Integer> cantidades=new LinkedHashMap<>();for(var item:items)cantidades.merge(item.idProducto(),item.cantidad(),Integer::sum);
@@ -85,7 +101,35 @@ public class VentaServicio {
         var vencidas=butacas.findByEstadoAndVenceReservaBefore("RESERVADO",LocalDateTime.now());for(var fa:vencidas){liberar(fa);butacas.save(fa);}
     }
     private void liberar(FuncionAsiento fa){fa.estado="DISPONIBLE";fa.venceReserva=null;fa.tokenReserva=null;}
-    private Comprobante nuevoComprobante(Cliente cliente,String tipo,String canal,BigDecimal total){Comprobante c=new Comprobante();c.cliente=cliente;c.tipo=tipo;c.serie="B001";c.numero=UUID.randomUUID().toString();c.canal=canal;c.subtotal=total;c.descuento=BigDecimal.ZERO;c.montoTotal=total;c=comprobantes.save(c);c.numero=String.format(Locale.ROOT,"%010d",c.idComprobante);return comprobantes.save(c);}
+    private Comprobante nuevoComprobante(Cliente cliente,String tipoComprobante,String ruc,String razonSocial,String canal,BigDecimal total){
+        String tipo=(tipoComprobante==null||tipoComprobante.isBlank())?"BOLETA":tipoComprobante.trim().toUpperCase(Locale.ROOT);
+        if(!"BOLETA".equals(tipo)&&!"FACTURA".equals(tipo)){
+            throw new IllegalArgumentException("Tipo de comprobante inválido: "+tipo);
+        }
+        Comprobante c=new Comprobante();
+        c.cliente=cliente;
+        c.tipo=tipo;
+        if("FACTURA".equals(tipo)){
+            if(ruc==null||!ruc.trim().matches("\\d{11}"))throw new IllegalArgumentException("El RUC debe tener 11 dígitos para emitir Factura");
+            if(razonSocial==null||razonSocial.isBlank())throw new IllegalArgumentException("La razón social es obligatoria para emitir Factura");
+            c.serie="F001";
+            c.ruc=ruc.trim();
+            c.razonSocial=razonSocial.trim();
+        } else {
+            c.serie="B001";
+        }
+        c.numero=UUID.randomUUID().toString();c.canal=canal;c.subtotal=total;c.descuento=BigDecimal.ZERO;c.montoTotal=total;c=comprobantes.save(c);c.numero=String.format(Locale.ROOT,"%010d",c.idComprobante);return comprobantes.save(c);
+    }
     private Pago nuevoPago(Comprobante c,String metodo,BigDecimal total){Pago p=new Pago();p.comprobante=c;p.metodo=metodo;p.monto=total;p.estado="APROBADO";p.fechaPago=LocalDateTime.now();p.referenciaExterna="SIM-"+UUID.randomUUID();return pagos.save(p);}
-    private void validarPropietario(Cliente cliente,String correo){if(!cliente.usuario.correo.equalsIgnoreCase(correo))throw new org.springframework.security.access.AccessDeniedException("El cliente no corresponde a la sesión iniciada");}
+    private void validarPropietarioOPersonal(Cliente cliente,Authentication auth,boolean esPersonal){
+        if(esPersonal)return;
+        if(auth==null||!cliente.usuario.correo.equalsIgnoreCase(auth.getName())){
+            throw new AccessDeniedException("El cliente no corresponde a la sesión iniciada");
+        }
+    }
+    private boolean tieneRol(Authentication auth,String... roles){
+        if(auth==null)return false;
+        Set<String> permitidos=Set.of(roles);
+        return auth.getAuthorities().stream().anyMatch(a->permitidos.contains(a.getAuthority()));
+    }
 }

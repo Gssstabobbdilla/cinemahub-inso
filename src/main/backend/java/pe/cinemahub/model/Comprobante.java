@@ -10,6 +10,8 @@ public class Comprobante {
     @Column(nullable=false) public String serie;
     @Column(nullable=false) public String numero;
     @Column(nullable=false) public String canal;
+    @Column(length=11) public String ruc;
+    @Column(length=200) public String razonSocial;
     @Column(nullable=false) public LocalDateTime fechaEmision=LocalDateTime.now();
     @Column(nullable=false,precision=10,scale=2) public BigDecimal subtotal;
     @Column(nullable=false,precision=10,scale=2) public BigDecimal descuento=BigDecimal.ZERO;
