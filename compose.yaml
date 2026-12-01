@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: cinemahub-postgres
+    environment:
+      POSTGRES_DB: cinemahub
+      POSTGRES_USER: cinemahub
+      POSTGRES_PASSWORD: cinemahub
+    ports:
+      - "5432:5432"
+    volumes:
+      - cinemahub_datos:/var/lib/postgresql/data
+volumes:
+  cinemahub_datos:
