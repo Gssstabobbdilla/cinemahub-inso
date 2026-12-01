@@ -23,5 +23,18 @@ public class AutenticacionControlador {
         return Map.of("mensaje","Sesión iniciada","correo",auth.getName(),"rol",auth.getAuthorities().iterator().next().getAuthority());
     }
     @PostMapping("/cerrar-sesion") public Map<String,String> cerrar(HttpServletRequest req){SecurityContextHolder.clearContext();if(req.getSession(false)!=null)req.getSession(false).invalidate();return Map.of("mensaje","Sesión cerrada");}
+    @PostMapping("/recuperar-contrasena") public Map<String,Object> recuperarContrasena(@Valid @RequestBody RecuperarContrasenaSolicitud r){
+        var resp=new java.util.LinkedHashMap<String,Object>();
+        resp.put("mensaje","Si el correo está registrado y activo, se generó un token de recuperación");
+        servicio.solicitarRecuperacion(r.correo()).ifPresent(u->{
+            resp.put("tokenRecuperacion",u.tokenRecuperacion);
+            resp.put("venceEn",u.venceTokenRecuperacion);
+        });
+        return resp;
+    }
+    @PostMapping("/restablecer-contrasena") public Map<String,String> restablecerContrasena(@Valid @RequestBody RestablecerContrasenaSolicitud r){
+        servicio.restablecerContrasena(r.token(),r.nuevaContrasena());
+        return Map.of("mensaje","Contraseña actualizada correctamente");
+    }
     @GetMapping("/yo") @PreAuthorize("isAuthenticated()") public Object yo(Authentication auth){var u=usuarios.findByCorreo(auth.getName()).orElseThrow(()->new IllegalArgumentException("Usuario no encontrado"));var perfil=new java.util.LinkedHashMap<String,Object>();perfil.put("idUsuario",u.idUsuario);perfil.put("correo",u.correo);perfil.put("nombre",u.nombre);perfil.put("apellido",u.apellido);perfil.put("rol",u.rol);clientes.findByUsuarioIdUsuario(u.idUsuario).ifPresent(c->perfil.put("idCliente",c.idCliente));return perfil;}
 }

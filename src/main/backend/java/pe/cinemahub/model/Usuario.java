@@ -13,5 +13,7 @@ public class Usuario {
     @Column(nullable=false, length=100) public String apellido;
     @Column(nullable=false, length=30) public String rol="CLIENTE";
     @Column(nullable=false, length=20) public String estado="ACTIVO";
+    @JsonIgnore @Column(length=100) public String tokenRecuperacion;
+    @JsonIgnore public LocalDateTime venceTokenRecuperacion;
     public LocalDateTime creadoEn=LocalDateTime.now();
 }
