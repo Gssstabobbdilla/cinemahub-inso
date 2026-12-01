@@ -14,6 +14,7 @@ import pe.cinemahub.model.Pelicula;
 import pe.cinemahub.model.Producto;
 import pe.cinemahub.repositorio.*;
 import pe.cinemahub.servicio.AdministracionCatalogoServicio;
+import pe.cinemahub.servicio.AdministracionFuncionServicio;
 
 import java.math.BigDecimal;
 
@@ -38,6 +39,7 @@ class AdministracionCatalogoControladorTest {
     @MockitoBean private PasswordEncoder encoder;
     @MockitoBean private TarifaRepositorio tarifas;
     @MockitoBean private AdministracionCatalogoServicio catalogoAdmin;
+    @MockitoBean private AdministracionFuncionServicio funcionAdmin;
 
     @Test
     @WithMockUser(roles = "ADMINISTRADOR")
